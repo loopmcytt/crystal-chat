@@ -1,512 +1,258 @@
-
 const socket = io();
 const $ = id => document.getElementById(id);
-
-let username = "Player";
-let room = "general";
-let localStream = null;
-let screenStream = null;
-let muted = false;
-let joined = false;
-
+let username = "Player", room = "general", localStream = null, screenStream = null, muted = false;
 const peers = new Map();
-const pendingCandidates = new Map();
+const pendingIce = new Map();
+const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 
-const config = {
-  iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
-};
+function initials(name) { return (name || "?").trim().charAt(0).toUpperCase(); }
+function scrollBottom() { $("messages").scrollTop = $("messages").scrollHeight; }
 
-function initials(name) {
-  return (name || "?").trim().charAt(0).toUpperCase();
-}
-
-function scrollBottom() {
-  $("messages").scrollTop = $("messages").scrollHeight;
-}
-
-function addSystem(message) {
+function addSystem(text) {
   const el = document.createElement("div");
   el.className = "system-message";
-  el.textContent = message;
-  $("messages").appendChild(el);
+  el.textContent = text;
+  $("messages").append(el);
   scrollBottom();
 }
 
 function addMessage(msg) {
-  const empty = $("messages").querySelector(".empty-hint");
-  if (empty) empty.remove();
-
+  $("messages").querySelector(".empty-note")?.remove();
   const row = document.createElement("div");
   row.className = "message";
-
   const avatar = document.createElement("div");
   avatar.className = "avatar";
   avatar.textContent = initials(msg.username);
-
-  const body = document.createElement("div");
-  body.className = "message-body";
-
+  const content = document.createElement("div");
+  content.className = "message-content";
   const head = document.createElement("div");
   head.className = "message-head";
-
-  const name = document.createElement("b");
+  const name = document.createElement("strong");
   name.textContent = msg.username;
-
   const time = document.createElement("time");
-  time.textContent = new Date(msg.time).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-
-  const text = document.createElement("div");
-  text.className = "message-text";
-  text.textContent = msg.text;
-
+  time.textContent = new Date(msg.time).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+  const body = document.createElement("div");
+  body.className = "message-text";
+  body.textContent = msg.text;
   head.append(name, time);
-  body.append(head, text);
-  row.append(avatar, body);
-
-  $("messages").appendChild(row);
+  content.append(head, body);
+  row.append(avatar, content);
+  $("messages").append(row);
   scrollBottom();
 }
 
 function renderMembers(users) {
   $("memberList").replaceChildren();
   $("memberCount").textContent = users.length;
-
   users.forEach(user => {
-    const el = document.createElement("div");
-    el.className = "member";
-
+    const row = document.createElement("div");
+    row.className = "member";
     const avatar = document.createElement("div");
     avatar.className = "avatar";
     avatar.textContent = initials(user.username);
-
-    const name = document.createElement("span");
+    const info = document.createElement("div");
+    const name = document.createElement("strong");
     name.textContent = user.username;
-
-    el.append(avatar, name);
-    $("memberList").appendChild(el);
+    const status = document.createElement("small");
+    status.textContent = "● Online";
+    info.append(name, status);
+    row.append(avatar, info);
+    $("memberList").append(row);
   });
-}
-
-function clearMessages() {
-  $("messages").replaceChildren();
-
-  const divider = document.createElement("div");
-  divider.className = "day-divider";
-
-  const label = document.createElement("span");
-  label.textContent = "YOUR COMMUNITY STARTS HERE";
-
-  divider.appendChild(label);
-  $("messages").appendChild(divider);
-
-  const hint = document.createElement("div");
-  hint.className = "empty-hint";
-  hint.textContent = `Send the first message in #${room}.`;
-
-  $("messages").appendChild(hint);
-}
-
-function sendSignal(event, to, payload = {}) {
-  socket.emit(event, { to, ...payload });
-}
-
-async function makePeer(id, initiate = false) {
-  if (peers.has(id)) return peers.get(id);
-
-  const pc = new RTCPeerConnection(config);
-  peers.set(id, pc);
-
-  if (localStream) {
-    localStream.getTracks().forEach(track => {
-      pc.addTrack(track, localStream);
-    });
-  }
-
-  if (screenStream) {
-    screenStream.getTracks().forEach(track => {
-      pc.addTrack(track, screenStream);
-    });
-  }
-
-  pc.onicecandidate = event => {
-    if (event.candidate) {
-      sendSignal("rtc-ice", id, {
-        candidate: event.candidate
-      });
-    }
-  };
-
-  pc.ontrack = event => {
-    let video = document.getElementById("remote-" + id);
-
-    if (!video) {
-      video = document.createElement("video");
-      video.id = "remote-" + id;
-      video.autoplay = true;
-      video.playsInline = true;
-      $("remoteMedia").appendChild(video);
-    }
-
-    video.srcObject = event.streams[0];
-  };
-
-  pc.onconnectionstatechange = () => {
-    if (["failed", "closed"].includes(pc.connectionState)) {
-      closePeer(id);
-    }
-  };
-
-  if (initiate) {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-
-    sendSignal("rtc-offer", id, {
-      description: pc.localDescription
-    });
-  }
-
-  return pc;
 }
 
 function closePeer(id) {
   const pc = peers.get(id);
-
   if (pc) pc.close();
-
   peers.delete(id);
-  pendingCandidates.delete(id);
-
-  const video = document.getElementById("remote-" + id);
-  if (video) video.remove();
+  pendingIce.delete(id);
+  document.getElementById(`remote-${id}`)?.remove();
 }
 
-socket.on("connect", () => {
-  if (joined) {
-    socket.emit("join-room", { username, room });
-  }
-});
+async function createPeer(id) {
+  if (peers.has(id)) return peers.get(id);
+  const pc = new RTCPeerConnection(rtcConfig);
+  peers.set(id, pc);
+  if (localStream) localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+  if (screenStream) screenStream.getTracks().forEach(track => pc.addTrack(track, screenStream));
+  pc.onicecandidate = event => {
+    if (event.candidate) socket.emit("rtc-ice", {to:id, candidate:event.candidate});
+  };
+  pc.ontrack = event => {
+    let video = document.getElementById(`remote-${id}`);
+    if (!video) {
+      video = document.createElement("video");
+      video.id = `remote-${id}`;
+      video.autoplay = true;
+      video.playsInline = true;
+      $("remoteMedia").append(video);
+    }
+    if (event.streams[0]) video.srcObject = event.streams[0];
+  };
+  pc.onconnectionstatechange = () => {
+    if (["failed", "closed"].includes(pc.connectionState)) closePeer(id);
+  };
+  return pc;
+}
 
-socket.on("room-state", ({ users }) => {
+async function sendOffer(id) {
+  const pc = await createPeer(id);
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  socket.emit("rtc-offer", {to:id, description:pc.localDescription});
+}
+
+socket.on("room-state", ({users}) => {
   renderMembers(users);
-
-  users
-    .filter(user => user.id !== socket.id)
-    .forEach(user => makePeer(user.id, true));
+  users.filter(user => user.id !== socket.id).forEach(user => sendOffer(user.id).catch(console.warn));
 });
-
 socket.on("user-joined", user => {
-  addSystem(`${user.username} joined the room.`);
+  const current = [...$("memberList").querySelectorAll(".member strong")].map(el => el.textContent);
+  if (!current.includes(user.username)) {
+    const users = current.map(username => ({username}));
+    users.push(user);
+    renderMembers(users);
+  }
+  addSystem(`${user.username} joined the channel`);
 });
-
 socket.on("user-left", user => {
   closePeer(user.id);
-  addSystem(`${user.username} left the room.`);
+  const remaining = [...$("memberList").children]
+    .filter(el => el.querySelector("strong")?.textContent !== user.username)
+    .map(el => ({username:el.querySelector("strong")?.textContent || "Player"}));
+  renderMembers(remaining);
 });
-
-socket.on("system-message", addSystem);
 socket.on("chat-message", addMessage);
 
-socket.on("rtc-offer", async ({ from, description }) => {
+socket.on("rtc-offer", async ({from, description}) => {
   try {
-    const pc = await makePeer(from);
-
+    const pc = await createPeer(from);
     await pc.setRemoteDescription(description);
-
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-
-    sendSignal("rtc-answer", from, {
-      description: pc.localDescription
-    });
-
-    const candidates = pendingCandidates.get(from) || [];
-
-    for (const candidate of candidates) {
-      await pc.addIceCandidate(candidate);
-    }
-
-    pendingCandidates.delete(from);
-  } catch (error) {
-    console.error("Offer error:", error);
+    socket.emit("rtc-answer", {to:from, description:pc.localDescription});
+    const queued = pendingIce.get(from) || [];
+    for (const candidate of queued) await pc.addIceCandidate(candidate).catch(console.warn);
+    pendingIce.delete(from);
+  } catch (error) { console.warn("Voice negotiation failed:", error); }
+});
+socket.on("rtc-answer", async ({from, description}) => {
+  const pc = peers.get(from);
+  if (pc && !pc.currentRemoteDescription) {
+    await pc.setRemoteDescription(description).catch(console.warn);
+    const queued = pendingIce.get(from) || [];
+    for (const candidate of queued) await pc.addIceCandidate(candidate).catch(console.warn);
+    pendingIce.delete(from);
+  }
+});
+socket.on("rtc-ice", async ({from, candidate}) => {
+  const pc = peers.get(from);
+  if (pc?.remoteDescription) await pc.addIceCandidate(candidate).catch(console.warn);
+  else {
+    if (!pendingIce.has(from)) pendingIce.set(from, []);
+    pendingIce.get(from).push(candidate);
   }
 });
 
-socket.on("rtc-answer", async ({ from, description }) => {
-  try {
-    const pc = peers.get(from);
-    if (!pc) return;
-
-    await pc.setRemoteDescription(description);
-
-    const candidates = pendingCandidates.get(from) || [];
-
-    for (const candidate of candidates) {
-      await pc.addIceCandidate(candidate);
-    }
-
-    pendingCandidates.delete(from);
-  } catch (error) {
-    console.error("Answer error:", error);
-  }
-});
-
-socket.on("rtc-ice", async ({ from, candidate }) => {
-  try {
-    const pc = peers.get(from);
-    if (!pc) return;
-
-    if (pc.remoteDescription) {
-      await pc.addIceCandidate(candidate);
-    } else {
-      if (!pendingCandidates.has(from)) {
-        pendingCandidates.set(from, []);
-      }
-
-      pendingCandidates.get(from).push(candidate);
-    }
-  } catch (error) {
-    console.error("ICE error:", error);
-  }
-});
-
-function switchChannel(nextRoom) {
-  if (!nextRoom || nextRoom === room || !joined) return;
-
+function joinRoom(nextRoom) {
+  if (!nextRoom || nextRoom === room && socket.connected) return;
   room = nextRoom;
-
   $("roomTitle").textContent = room;
-  $("messageInput").placeholder = `Message #${room}`;
-
-  document.querySelectorAll(".channel[data-room]").forEach(channel => {
-    channel.classList.toggle(
-      "active",
-      channel.dataset.room === room
-    );
-  });
-
-  clearMessages();
-
-  socket.emit("join-room", { username, room });
+  $("messageInput").placeholder = `Message #${room}…`;
+  document.querySelectorAll(".channel").forEach(button =>
+    button.classList.toggle("active", button.dataset.room === room));
+  $("messages").innerHTML = `<div class="welcome-card"><div class="welcome-gem">◆</div><h1>Welcome to <span>Crystal Chat</span></h1><p>Talk <b>·</b> Play <b>·</b> Share</p></div><div class="date-divider"><span></span>Today<span></span></div><div class="empty-note">This is the beginning of your conversation.</div>`;
+  for (const id of [...peers.keys()]) closePeer(id);
+  if (socket.connected) socket.emit("join-room", {username, room});
 }
 
-document.querySelectorAll(".channel[data-room]").forEach(channel => {
-  channel.addEventListener("click", () => {
-    switchChannel(channel.dataset.room);
-  });
-});
+document.querySelectorAll(".channel").forEach(button =>
+  button.addEventListener("click", () => joinRoom(button.dataset.room)));
 
 $("joinForm").addEventListener("submit", event => {
   event.preventDefault();
-
-  username = $("username").value.trim().slice(0, 24) || "Player";
-  room = $("roomName").value.trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, "")
-    .slice(0, 32) || "general";
-
-  joined = true;
-
+  username = $("username").value.trim().slice(0,24) || "Player";
   $("profileName").textContent = username;
-  $("roomTitle").textContent = room;
-  $("messageInput").placeholder = `Message #${room}`;
-
+  $("myAvatar").textContent = initials(username);
   $("joinModal").classList.add("hidden");
-
-  document.querySelectorAll(".channel[data-room]").forEach(channel => {
-    channel.classList.toggle("active", channel.dataset.room === room);
-  });
-
-  clearMessages();
-
-  socket.emit("join-room", { username, room });
+  if (socket.connected) socket.emit("join-room", {username, room});
 });
-
 $("messageForm").addEventListener("submit", event => {
   event.preventDefault();
-
   const input = $("messageInput");
   const value = input.value.trim();
-
-  if (value && joined) {
+  if (value && socket.connected) {
     socket.emit("chat-message", value);
     input.value = "";
   }
 });
+socket.on("connect", () => {
+  if (!$("joinModal").classList.contains("hidden")) return;
+  socket.emit("join-room", {username, room});
+});
+socket.on("disconnect", () => addSystem("Connection lost. Reconnecting…"));
 
-async function createOffersForPeers() {
-  for (const [id, pc] of peers) {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-
-    sendSignal("rtc-offer", id, {
-      description: pc.localDescription
-    });
-  }
-}
+$("membersToggle").addEventListener("click", () => $("membersPanel").classList.toggle("open"));
+$("settingsBtn").addEventListener("click", () => alert("Settings and account login can be added in the next setup step."));
 
 $("joinVoice").addEventListener("click", async () => {
   try {
     if (localStream) {
-      stopVoice();
+      localStream.getTracks().forEach(track => track.stop());
+      localStream = null;
+      for (const pc of peers.values()) {
+        pc.getSenders().filter(sender => sender.track?.kind === "audio")
+          .forEach(sender => pc.removeTrack(sender));
+      }
+      $("joinVoice").textContent = "🎙  Join Voice";
+      $("shareScreen").disabled = true;
+      $("callStatus").textContent = "Not connected";
       return;
     }
-
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-      },
-      video: false
-    });
-
-    for (const [id, pc] of peers) {
-      localStream.getTracks().forEach(track => {
-        pc.addTrack(track, localStream);
-      });
-
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-
-      sendSignal("rtc-offer", id, {
-        description: pc.localDescription
-      });
-    }
-
-    $("joinVoice").textContent = "Leave voice";
+    localStream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true}, video:false});
+    for (const id of peers.keys()) await sendOffer(id);
+    $("joinVoice").textContent = "Leave Voice";
     $("shareScreen").disabled = false;
     $("callStatus").textContent = "Voice connected · microphone on";
-    $("muteBtn").textContent = "🎙";
-
   } catch (error) {
-    console.error(error);
-    alert("Microphone access failed. Check browser permissions.");
+    alert("Microphone access failed. Allow microphone permission and use HTTPS or localhost.");
   }
 });
-
-function stopVoice() {
-  if (screenStream) stopScreen();
-
-  if (localStream) {
-    localStream.getTracks().forEach(track => track.stop());
-    localStream = null;
-  }
-
-  for (const pc of peers.values()) {
-    pc.getSenders().forEach(sender => {
-      if (sender.track && sender.track.kind === "audio") {
-        pc.removeTrack(sender);
-      }
-    });
-  }
-
-  muted = false;
-
-  $("muteBtn").textContent = "🎙";
-  $("joinVoice").textContent = "Join voice";
-  $("shareScreen").disabled = true;
-  $("callStatus").textContent = "Not connected";
-}
 
 $("muteBtn").addEventListener("click", () => {
   if (!localStream) return;
-
   muted = !muted;
-
-  localStream.getAudioTracks().forEach(track => {
-    track.enabled = !muted;
-  });
-
-  $("muteBtn").textContent = muted ? "🔇" : "🎙";
-
-  $("callStatus").textContent = muted
-    ? "Microphone muted"
-    : "Voice connected · microphone on";
-});
-
-$("shareScreen").addEventListener("click", async () => {
-  try {
-    if (screenStream) {
-      await stopScreen();
-      return;
-    }
-
-    screenStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 15 },
-      audio: false
-    });
-
-    const track = screenStream.getVideoTracks()[0];
-
-    for (const [id, pc] of peers) {
-      const sender = pc.getSenders().find(
-        item => item.track && item.track.kind === "video"
-      );
-
-      if (sender) {
-        await sender.replaceTrack(track);
-      } else {
-        pc.addTrack(track, new MediaStream([track]));
-      }
-
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-
-      sendSignal("rtc-offer", id, {
-        description: pc.localDescription
-      });
-    }
-
-    $("shareScreen").textContent = "Stop sharing";
-    $("callStatus").textContent = "Sharing your screen";
-
-    track.onended = () => stopScreen();
-
-  } catch (error) {
-    screenStream = null;
-
-    if (error.name !== "NotAllowedError") {
-      console.error(error);
-      alert("Screen sharing failed. Check browser permissions.");
-    }
-  }
+  localStream.getAudioTracks().forEach(track => track.enabled = !muted);
+  $("muteBtn").textContent = muted ? "×" : "♩";
+  $("callStatus").textContent = muted ? "Microphone muted" : "Voice connected · microphone on";
 });
 
 async function stopScreen() {
   if (!screenStream) return;
-
-  const stream = screenStream;
+  screenStream.getTracks().forEach(track => track.stop());
   screenStream = null;
-
-  stream.getTracks().forEach(track => track.stop());
-
   for (const pc of peers.values()) {
-    const sender = pc.getSenders().find(
-      item => item.track && item.track.kind === "video"
-    );
-
-    if (sender) {
-      await sender.replaceTrack(null).catch(console.error);
-    }
+    const sender = pc.getSenders().find(item => item.track?.kind === "video");
+    if (sender) await sender.replaceTrack(null).catch(console.warn);
   }
-
-  $("shareScreen").textContent = "▣ Share screen";
-  $("callStatus").textContent = localStream
-    ? "Voice connected"
-    : "Not connected";
+  $("shareScreen").textContent = "▣  Share Screen";
+  $("callStatus").textContent = localStream ? "Voice connected" : "Not connected";
 }
-
-$("membersToggle").addEventListener("click", () => {
-  $("membersPanel").classList.toggle("hidden");
+$("shareScreen").addEventListener("click", async () => {
+  try {
+    if (screenStream) return stopScreen();
+    screenStream = await navigator.mediaDevices.getDisplayMedia({video:{frameRate:15}, audio:false});
+    const track = screenStream.getVideoTracks()[0];
+    for (const pc of peers.values()) {
+      const sender = pc.getSenders().find(item => item.track?.kind === "video");
+      if (sender) await sender.replaceTrack(track);
+      else pc.addTrack(track, new MediaStream([track]));
+    }
+    $("shareScreen").textContent = "Stop Sharing";
+    $("callStatus").textContent = "Sharing your screen";
+    track.onended = stopScreen;
+  } catch (error) {
+    screenStream = null;
+    if (error.name !== "NotAllowedError") alert("Screen sharing needs browser permission and HTTPS or localhost.");
+  }
 });
-
-const settingsButton = $("settingsBtn");
-
-if (settingsButton) {
-  settingsButton.addEventListener("click", () => {
-    alert("Crystal Chat settings are coming soon!");
-  });
-}
