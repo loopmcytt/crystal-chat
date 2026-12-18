@@ -1,0 +1,14 @@
+{
+  "name": "crystal-chat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A lightweight real-time gaming chat starter with voice and screen sharing.",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
