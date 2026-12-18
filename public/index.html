@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#09090f">
+  <title>Crystal Chat</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="app">
+    <aside class="rail">
+      <div class="logo">C</div>
+      <div class="rail-line"></div>
+      <button class="server active" title="Crystal Community">✦</button>
+      <button class="server add" title="Add server">＋</button>
+      <div class="rail-bottom">⚙</div>
+    </aside>
+
+    <aside class="sidebar">
+      <header class="brand"><div><strong>CRYSTAL</strong><span>CHAT</span></div><span class="online-dot"></span></header>
+      <div class="section-title">WORKSPACE <span>⌄</span></div>
+      <div class="channel active"># <span>general</span></div>
+      <div class="channel"># <span>bedwars</span></div>
+      <div class="channel"># <span>clips-and-moments</span></div>
+      <div class="section-title voice-title">VOICE CHANNELS <span>＋</span></div>
+      <div class="channel voice-channel">◖ <span>Gaming Lounge</span></div>
+      <div class="channel voice-channel">◖ <span>Chill Room</span></div>
+      <div class="sidebar-spacer"></div>
+      <div class="profile">
+        <div class="avatar">P</div><div class="profile-text"><b id="profileName">Player</b><small><i></i> Online</small></div>
+        <button id="muteBtn" title="Mute microphone">🎙</button>
+      </div>
+    </aside>
+
+    <section class="main">
+      <header class="topbar">
+        <div><span class="hash">#</span><b id="roomTitle">general</b><small>Welcome to your community.</small></div>
+        <div class="top-actions"><span class="live-pill"><i></i> LIVE SPACE</span><button id="membersToggle" title="Members">♙</button></div>
+      </header>
+
+      <div class="content">
+        <section class="chat-panel">
+          <div class="welcome">
+            <div class="welcome-icon">✦</div>
+            <h1>Welcome to <span>Crystal Chat</span></h1>
+            <p>A lighter place to talk, play and share.</p>
+          </div>
+          <div id="messages" class="messages">
+            <div class="day-divider"><span>YOUR COMMUNITY STARTS HERE</span></div>
+            <div class="empty-hint">Send the first message in <b>#general</b>.</div>
+          </div>
+          <form id="messageForm" class="composer">
+            <button type="button" class="attach" title="Attachment (coming soon)">＋</button>
+            <input id="messageInput" maxlength="1500" placeholder="Message #general" autocomplete="off">
+            <button class="send" type="submit">➤</button>
+          </form>
+        </section>
+
+        <aside class="members" id="membersPanel">
+          <div class="section-title">ONLINE — <span id="memberCount">1</span></div>
+          <div id="memberList"></div>
+          <div class="call-card">
+            <div class="call-heading"><span class="call-icon">◖</span><b>Voice & Screen</b></div>
+            <p>Talk and share your screen with people in this room.</p>
+            <button id="joinVoice" class="primary">Join voice</button>
+            <button id="shareScreen" class="secondary" disabled>▣ Share screen</button>
+            <div id="callStatus" class="call-status">Not connected</div>
+          </div>
+        </aside>
+      </div>
+      <footer class="statusbar"><span><i></i> Connected to local server</span><span>CRYSTAL CHAT <b>0.1.0</b></span></footer>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="joinModal">
+    <form class="join-modal" id="joinForm">
+      <div class="modal-logo">✦</div>
+      <h2>Enter Crystal Chat</h2>
+      <p>Choose a display name and a room to join.</p>
+      <label>DISPLAY NAME<input id="username" maxlength="24" value="Player" required></label>
+      <label>ROOM NAME<input id="roomName" maxlength="32" value="general" required></label>
+      <button class="primary" type="submit">Join community</button>
+      <small>For people on the same network, use the host computer's local IP address.</small>
+    </form>
+  </div>
+  <div id="remoteMedia" class="remote-media" aria-live="polite"></div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
